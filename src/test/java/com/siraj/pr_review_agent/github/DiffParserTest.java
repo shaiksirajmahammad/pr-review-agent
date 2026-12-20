@@ -63,6 +63,40 @@ class DiffParserTest {
     }
 
     @Test
+    void annotateLabelsAddedLinesWithNewFileNumbers() {
+        String patch = String.join("\n",
+                "@@ -7,4 +7,6 @@ class UserService {",
+                "     String findEmail(int userId) {",
+                "-        return null;",
+                "+        String email = emails.get(userId);",
+                "+        return email;",
+                "     }");
+
+        String expected = String.join("\n",
+                "@@ -7,4 +7,6 @@ class UserService {",
+                "     String findEmail(int userId) {",
+                "-        return null;",
+                "L8: +        String email = emails.get(userId);",
+                "L9: +        return email;",
+                "     }") + "\n";
+
+        assertEquals(expected, DiffParser.annotate(patch));
+    }
+
+    @Test
+    void annotatedLabelsMatchAddedLines() {
+        String patch = String.join("\n",
+                "@@ -1,2 +1,3 @@", " a", "+b", " c",
+                "@@ -20,2 +21,3 @@", " x", "+y", " z");
+
+        String annotated = DiffParser.annotate(patch);
+
+        for (int line : DiffParser.addedLines(patch)) {
+            assertEquals(true, annotated.contains("L" + line + ": +"), "missing label for line " + line);
+        }
+    }
+
+    @Test
     void emptyOrNullPatchHasNoAddedLines() {
         assertEquals(Set.of(), DiffParser.addedLines(null));
         assertEquals(Set.of(), DiffParser.addedLines(""));

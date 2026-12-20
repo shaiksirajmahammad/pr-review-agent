@@ -1,0 +1,20 @@
+# Copy this file to the root of a repository as .pr-review.yml and commit it to the
+# default branch. It is read from the pull request's base branch, so a pull request
+# cannot change the rules it is reviewed under. Every setting is optional.
+
+# Set to false to stop reviews for this repository.
+enabled: true
+
+# Drop findings below this severity: critical, major or minor (default: minor = keep all).
+minSeverity: minor
+
+# Extra paths to skip, as Ant-style patterns (** = any folders, * = any characters).
+# Lock files, build output, minified and generated code are skipped already.
+ignore:
+  - "docs/**"
+  - "**/*.generated.java"
+
+# Team guidelines for the reviewer (up to 2000 characters).
+instructions: |
+  We return Optional instead of null from service methods.
+  All public REST endpoints must validate their input.

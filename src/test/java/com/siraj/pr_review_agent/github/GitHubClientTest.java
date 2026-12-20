@@ -20,6 +20,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class GitHubClientTest {
 
     private static final String SHA = "c6a4f76feb6ca0075279ea67423752d384068a8d";
+    private static final String BASE_SHA = "1111111111111111111111111111111111111111";
 
     private MockRestServiceServer server;
     private GitHubClient client;
@@ -32,17 +33,51 @@ class GitHubClientTest {
     }
 
     @Test
-    void postReviewPinsTheReviewedCommit() {
+    void postReviewSendsSummaryAndInlineCommentsPinnedToCommit() {
         server.expect(requestTo("https://api.github.com/repos/octo/demo/pulls/7/reviews"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-token"))
                 .andExpect(jsonPath("$.commit_id").value(SHA))
                 .andExpect(jsonPath("$.event").value("COMMENT"))
-                .andExpect(jsonPath("$.body").value("Looks good"))
+                .andExpect(jsonPath("$.body").value("Summary"))
+                .andExpect(jsonPath("$.comments[0].path").value("src/Main.java"))
+                .andExpect(jsonPath("$.comments[0].line").value(12))
+                .andExpect(jsonPath("$.comments[0].side").value("RIGHT"))
+                .andExpect(jsonPath("$.comments[0].body").value("Null check missing"))
                 .andRespond(withSuccess());
 
-        client.postReview("octo", "demo", 7, SHA, "Looks good");
+        client.postReview("octo", "demo", 7, SHA, "Summary",
+                List.of(new InlineComment("src/Main.java", 12, "Null check missing")));
 
+        server.verify();
+    }
+
+    @Test
+    void getPullRequestReadsHeadBaseAndDraft() {
+        server.expect(requestTo("https://api.github.com/repos/octo/demo/pulls/7"))
+                .andRespond(withSuccess("""
+                        {"number":7,"draft":true,"head":{"sha":"%s","ref":"feature"},
+                         "base":{"sha":"%s","ref":"main"}}""".formatted(SHA, BASE_SHA),
+                        MediaType.APPLICATION_JSON));
+
+        PullRequest pr = client.getPullRequest("octo", "demo", 7);
+
+        assertEquals(new PullRequest(SHA, BASE_SHA, true), pr);
+        server.verify();
+    }
+
+    @Test
+    void listReviewCommentsReadsPathLineAndBody() {
+        server.expect(requestTo("https://api.github.com/repos/octo/demo/pulls/7/comments?per_page=100&page=1"))
+                .andRespond(withSuccess("""
+                        [{"id":1,"path":"A.java","line":5,"body":"hi"},
+                         {"id":2,"path":"B.java","line":null,"body":"outdated"}]""",
+                        MediaType.APPLICATION_JSON));
+
+        List<ExistingComment> comments = client.listReviewComments("octo", "demo", 7);
+
+        assertEquals(List.of(new ExistingComment("A.java", 5, "hi"),
+                new ExistingComment("B.java", null, "outdated")), comments);
         server.verify();
     }
 
@@ -57,13 +92,14 @@ class GitHubClientTest {
         server.expect(requestTo("https://api.github.com/repos/octo/demo/pulls/7/files?per_page=100&page=1"))
                 .andRespond(withSuccess(fullPage.toString(), MediaType.APPLICATION_JSON));
         server.expect(requestTo("https://api.github.com/repos/octo/demo/pulls/7/files?per_page=100&page=2"))
-                .andRespond(withSuccess("[{\"filename\":\"Last.java\",\"patch\":\"@@ -1 +1 @@\"}]",
+                .andRespond(withSuccess("[{\"filename\":\"Last.java\",\"status\":\"modified\",\"patch\":\"@@ -1 +1 @@\"}]",
                         MediaType.APPLICATION_JSON));
 
         List<ChangedFile> files = client.listPrFiles("octo", "demo", 7);
 
         assertEquals(101, files.size());
         assertEquals("Last.java", files.get(100).filename());
+        assertEquals("modified", files.get(100).status());
         server.verify();
     }
 
@@ -87,6 +123,6 @@ class GitHubClientTest {
     @Test
     void rejectsShortSha() {
         assertThrows(BadRequestException.class,
-                () -> client.postReview("octo", "demo", 7, "abc123", "Looks good"));
+                () -> client.postReview("octo", "demo", 7, "abc123", "Looks good", List.of()));
     }
 }

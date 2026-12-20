@@ -3,6 +3,7 @@ package com.siraj.pr_review_agent.github;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +14,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+/** The GitHub REST API calls the reviewer uses. */
 @Component
 public class GitHubClient {
 
@@ -49,6 +51,24 @@ public class GitHubClient {
         return factory;
     }
 
+    // ---- Pull request -------------------------------------------------------------------
+
+    private record Ref(String sha) {}
+    private record PullRequestJson(Ref head, Ref base, Boolean draft) {}
+
+    public PullRequest getPullRequest(String owner, String repo, int pr) {
+        PullRequestJson json = client.get()
+                .uri("/repos/{owner}/{repo}/pulls/{pr}", owner, repo, pr)
+                .retrieve()
+                .body(PullRequestJson.class);
+
+        if (json == null || json.head() == null || json.head().sha() == null
+                || json.base() == null || json.base().sha() == null) {
+            throw new IllegalStateException("GitHub did not return commit SHAs for PR #" + pr);
+        }
+        return new PullRequest(json.head().sha(), json.base().sha(), Boolean.TRUE.equals(json.draft()));
+    }
+
     public List<ChangedFile> listPrFiles(String owner, String repo, int prNumber) {
         List<ChangedFile> all = new ArrayList<>();
         for (int page = 1; page <= MAX_PAGES; page++) {
@@ -68,6 +88,8 @@ public class GitHubClient {
         }
         return List.copyOf(all);
     }
+
+    // ---- Repository content -------------------------------------------------------------
 
     public String getFileContent(String owner, String repo, String path, String commitSha) {
         requireFullSha(commitSha);
@@ -93,31 +115,15 @@ public class GitHubClient {
                 .body(String.class);
     }
 
-    /**
-     * Posts a review comment pinned to the commit that was reviewed, so it stays
-     * attached to that code even if the PR gets new commits in the meantime.
-     */
-    public void postReview(String owner, String repo, int pr, String commitSha, String comment) {
-        requireFullSha(commitSha);
-        if (comment == null || comment.isBlank()) {
-            throw new BadRequestException("Review comment must not be empty");
-        }
-        client.post()
-                .uri("/repos/{owner}/{repo}/pulls/{pr}/reviews", owner, repo, pr)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("commit_id", commitSha, "event", "COMMENT", "body", comment))
-                .retrieve()
-                .toBodilessEntity();
-    }
-
     private record SearchHit(String path) {}
     private record SearchResult(List<SearchHit> items) {}
 
+    /** Code search covers only the default branch and needs a token. */
     public List<String> searchCode(String owner, String repo, String methodName) {
         if (methodName == null || methodName.isBlank()) {
             throw new BadRequestException("Method name must not be empty");
         }
-        String query = methodName + " repo:" + owner + "/" + repo + " language:Java";
+        String query = methodName + " repo:" + owner + "/" + repo;
 
         SearchResult result = client.get()
                 .uri(builder -> builder
@@ -133,27 +139,68 @@ public class GitHubClient {
         if (result.items() == null) {
             return List.of();
         }
-
         return result.items().stream()
                 .map(SearchHit::path)
                 .toList();
     }
 
-    private record PullRequestHead(String sha) {}
-    private record PullRequestInfo(PullRequestHead head) {}
+    // ---- Reviews ------------------------------------------------------------------------
 
-    public String getHeadSha(String owner, String repo, int pr) {
-        PullRequestInfo pullRequest = client.get()
-                .uri("/repos/{owner}/{repo}/pulls/{pr}", owner, repo, pr)
-                .retrieve()
-                .body(PullRequestInfo.class);
+    /** Review comments already on the pull request, from any author. */
+    public List<ExistingComment> listReviewComments(String owner, String repo, int pr) {
+        List<ExistingComment> all = new ArrayList<>();
+        for (int page = 1; page <= MAX_PAGES; page++) {
+            ExistingComment[] comments = client.get()
+                    .uri("/repos/{owner}/{repo}/pulls/{pr}/comments?per_page={size}&page={page}",
+                            owner, repo, pr, PAGE_SIZE, page)
+                    .retrieve()
+                    .body(ExistingComment[].class);
 
-        if (pullRequest == null || pullRequest.head() == null
-                || pullRequest.head().sha() == null) {
-            throw new IllegalStateException("GitHub did not return a head SHA for PR #" + pr);
+            if (comments == null) {
+                throw new IllegalStateException("GitHub returned an empty response body");
+            }
+            all.addAll(List.of(comments));
+            if (comments.length < PAGE_SIZE) {
+                break;
+            }
+        }
+        return List.copyOf(all);
+    }
+
+    /**
+     * Posts one review: a summary body plus comments on individual lines. The review is
+     * pinned to the commit that was reviewed, so it stays attached to that code even if
+     * the PR gets new commits in the meantime.
+     */
+    public void postReview(String owner, String repo, int pr, String commitSha,
+                           String body, List<InlineComment> comments) {
+        requireFullSha(commitSha);
+        if (body == null || body.isBlank()) {
+            throw new BadRequestException("Review body must not be empty");
         }
 
-        return pullRequest.head().sha();
+        List<Map<String, Object>> commentJson = new ArrayList<>();
+        for (InlineComment c : comments) {
+            Map<String, Object> json = new LinkedHashMap<>();
+            json.put("path", c.path());
+            json.put("line", c.line());
+            json.put("side", "RIGHT");
+            json.put("body", c.body());
+            commentJson.add(json);
+        }
+
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("commit_id", commitSha);
+        request.put("event", "COMMENT");
+        request.put("body", body);
+        request.put("comments", commentJson);
+
+        client.post()
+                .uri("/repos/{owner}/{repo}/pulls/{pr}/reviews", owner, repo, pr)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .toBodilessEntity();
     }
 
     private static void requireFullSha(String commitSha) {

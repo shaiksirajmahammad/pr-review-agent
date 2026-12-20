@@ -1,4 +1,6 @@
-package com.siraj.pr_review_agent.github;
+package com.siraj.pr_review_agent.web;
+
+import com.siraj.pr_review_agent.github.BadRequestException;
 
 /** Shared validation for the owner / repo / PR number request parameters. */
 public final class PullRequestParams {

@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR Review Agent</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #646d7d;
+    --border: #dde1e7; --accent: #2f6fde; --accent-text: #ffffff;
+    --add-bg: #e6f6ea; --add-text: #1a6b32; --del-bg: #fbe9e9; --del-text: #a12a2a;
+    --hunk: #6b56c4; --code-bg: #f0f2f5; --error-bg: #fdecec; --error-text: #9b1c1c;
+    --ok-bg: #e8f5ec; --ok-text: #1a6b32;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --panel: #1c2027; --text: #e3e6eb; --muted: #9aa3b2;
+      --border: #2e343e; --accent: #5b8ff0; --accent-text: #0e1116;
+      --add-bg: #17301f; --add-text: #7fd69a; --del-bg: #3a1c1e; --del-text: #f19a9a;
+      --hunk: #a796f0; --code-bg: #252a33; --error-bg: #3a1c1e; --error-text: #f5b1b1;
+      --ok-bg: #17301f; --ok-text: #7fd69a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 24px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 20px; margin-bottom: 20px;
+  }
+  label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  input[type=text], input[type=number] {
+    width: 100%; padding: 9px 11px; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 140px; gap: 14px; margin-top: 16px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+  button {
+    font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .check { display: flex; align-items: center; gap: 7px; font-size: 14px; margin-left: auto; }
+  .status { display: none; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 8px; margin-bottom: 20px; }
+  .status.show { display: flex; }
+  .status.loading { background: var(--panel); border: 1px solid var(--border); }
+  .status.error { background: var(--error-bg); color: var(--error-text); }
+  .status.ok { background: var(--ok-bg); color: var(--ok-text); }
+  .spinner {
+    width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite; flex: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  h2 { font-size: 17px; margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px; }
+  h2 .meta { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .review h1, .review h2, .review h3, .review h4 { font-size: 16px; margin: 18px 0 8px; display: block; }
+  .review p { margin: 8px 0; }
+  .review ul, .review ol { margin: 8px 0; padding-left: 22px; }
+  .review code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .review pre, .diff {
+    background: var(--code-bg); border-radius: 7px; padding: 12px; overflow-x: auto;
+    font: 13px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; margin: 10px 0;
+  }
+  .review pre code { background: none; padding: 0; }
+  details { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  summary { cursor: pointer; padding: 9px 12px; font: 13px ui-monospace, Consolas, monospace; }
+  details .diff { margin: 0; border-radius: 0 0 8px 8px; padding: 8px 0; }
+  .diff span { display: block; padding: 0 12px; white-space: pre; }
+  .diff .add { background: var(--add-bg); color: var(--add-text); }
+  .diff .del { background: var(--del-bg); color: var(--del-text); }
+  .diff .hunk { color: var(--hunk); }
+  .empty { color: var(--muted); font-style: italic; padding: 8px 12px; }
+  .hidden { display: none; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+  .chip {
+    font-size: 12px; padding: 3px 9px; border-radius: 999px;
+    background: var(--code-bg); color: var(--muted); border: 1px solid var(--border);
+  }
+  .finding { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+  .finding-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 5px; color: #fff; }
+  .badge.CRITICAL { background: #c62828; }
+  .badge.MAJOR { background: #d9730d; }
+  .badge.MINOR { background: #7a8291; }
+  .loc { font: 13px ui-monospace, Consolas, monospace; }
+  .where { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .finding pre { white-space: pre-wrap; }
+  h3.sub { font-size: 14px; margin: 18px 0 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .st-posted { color: var(--ok-text); font-weight: 600; }
+  .st-failed { color: var(--error-text); font-weight: 600; }
+  .st-skipped { color: var(--muted); font-weight: 600; }
+  ul.plain { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PR Review Agent</h1>
+  <p class="subtitle">Look at a pull request's changes and run an AI code review on it.</p>
+
+  <form class="panel" id="form" autocomplete="off">
+    <label for="url">Pull request URL</label>
+    <input type="text" id="url" placeholder="https://github.com/owner/repo/pull/7">
+    <div class="hint">Paste a URL to fill in the fields below, or type them yourself.</div>
+
+    <div class="grid">
+      <div><label for="owner">Owner</label><input type="text" id="owner" required></div>
+      <div><label for="repo">Repository</label><input type="text" id="repo" required></div>
+      <div><label for="pr">PR number</label><input type="number" id="pr" min="1" required></div>
+    </div>
+
+    <div class="actions">
+      <button type="button" id="filesBtn">Show changed files</button>
+      <button type="submit" class="primary" id="reviewBtn">Run AI review</button>
+      <label class="check"><input type="checkbox" id="post"> Post the review on GitHub</label>
+    </div>
+  </form>
+
+  <div class="status" id="status" role="status"></div>
+
+  <section class="panel hidden" id="reviewPanel">
+    <h2>Review <span class="meta" id="reviewMeta"></span></h2>
+    <div class="stats" id="reviewStats"></div>
+    <div class="review" id="review"></div>
+    <div id="findings"></div>
+    <div id="skipped"></div>
+  </section>
+
+  <section class="panel" id="jobsPanel">
+    <h2>Automatic reviews <span class="meta">started by the GitHub webhook</span></h2>
+    <div id="jobs" class="empty">Loading…</div>
+    <div class="actions"><button type="button" id="jobsBtn">Refresh</button></div>
+  </section>
+
+  <section class="panel hidden" id="filesPanel">
+    <h2>Changed files <span class="meta" id="filesMeta"></span></h2>
+    <div id="files"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const buttons = [$('filesBtn'), $('reviewBtn')];
+
+// Fill owner / repo / PR from a pasted GitHub PR URL.
+$('url').addEventListener('input', () => {
+  const m = $('url').value.trim().match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/);
+  if (m) { $('owner').value = m[1]; $('repo').value = m[2]; $('pr').value = m[3]; }
+});
+
+function params() {
+  const owner = $('owner').value.trim(), repo = $('repo').value.trim(), pr = $('pr').value.trim();
+  if (!owner || !repo || !(Number(pr) >= 1)) {
+    throw new Error('Fill in the owner, the repository and a PR number of 1 or more.');
+  }
+  return new URLSearchParams({ owner, repo, pr });
+}
+
+function showStatus(kind, text) {
+  const s = $('status');
+  s.className = 'status show ' + kind;
+  s.replaceChildren();
+  if (kind === 'loading') {
+    const sp = document.createElement('div');
+    sp.className = 'spinner';
+    s.append(sp);
+  }
+  s.append(document.createTextNode(text));
+}
+
+async function call(method, path, query) {
+  const res = await fetch(path + '?' + query, { method });
+  const body = await res.text();
+  let data = null;
+  try { data = JSON.parse(body); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const reason = data && (data.detail || data.message || data.error);
+    throw new Error(reason ? `${reason} (HTTP ${res.status})`
+      : `Request failed with HTTP ${res.status}. Check the server log for details.`);
+  }
+  return data;
+}
+
+async function run(label, task) {
+  let query;
+  try { query = params(); } catch (e) { showStatus('error', e.message); return; }
+  buttons.forEach(b => b.disabled = true);
+  showStatus('loading', label);
+  try { await task(query); }
+  catch (e) { showStatus('error', e.message === 'Failed to fetch' ? 'Could not reach the server. Is the app running?' : e.message); }
+  finally { buttons.forEach(b => b.disabled = false); }
+}
+
+$('filesBtn').addEventListener('click', () => run('Loading changed files…', async query => {
+  const files = await call('GET', '/review', query);
+  renderFiles(files);
+  showStatus('ok', `Loaded ${files.length} changed file${files.length === 1 ? '' : 's'}.`);
+}));
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const post = $('post').checked;
+  if (post && !confirm('Post this review as a comment on the pull request on GitHub?')) return;
+  run('Reviewing the pull request… this can take up to a minute.', async query => {
+    query.set('post', post);
+    const result = await call('POST', '/review-agent', query);
+    renderOutcome(result);
+    if (!result.reviewed) showStatus('ok', 'Nothing was reviewed: ' + result.summary);
+    else showStatus('ok', result.posted ? 'Review generated and posted on GitHub.' : 'Review generated (preview only).');
+  });
+});
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+
+const PLACEMENT = {
+  INLINE: { posted: 'commented on its line', preview: 'would be commented on its line' },
+  SUMMARY: { posted: 'in the summary (no valid line in the diff)', preview: 'would go in the summary (no valid line in the diff)' },
+  ALREADY_POSTED: { posted: 'already commented by an earlier review', preview: 'already commented by an earlier review' },
+};
+
+function renderOutcome(r) {
+  $('reviewMeta').textContent = `commit ${r.commitSha.slice(0, 7)} · `
+    + (r.posted ? 'posted on GitHub' : r.reviewed ? 'preview only, not posted' : 'not reviewed');
+
+  const s = r.stats, chips = $('reviewStats');
+  chips.replaceChildren();
+  const count = sev => r.findings.filter(f => f.severity === sev).length;
+  [
+    `${r.findings.length} finding${r.findings.length === 1 ? '' : 's'}`,
+    `${count('CRITICAL')} critical · ${count('MAJOR')} major · ${count('MINOR')} minor`,
+    `${s.filesReviewed} files reviewed`, `${s.filesSkipped} skipped`,
+    `${s.modelCalls} model call${s.modelCalls === 1 ? '' : 's'}`,
+    `${s.totalTokens.toLocaleString()} tokens`, `${(s.durationMillis / 1000).toFixed(1)} s`,
+  ].forEach(t => chips.append(el('span', 'chip', t)));
+
+  $('review').innerHTML = renderMarkdown(r.summary);
+
+  const box = $('findings');
+  box.replaceChildren();
+  if (r.reviewed && r.findings.length === 0) box.append(el('p', 'empty', 'No issues found.'));
+  for (const f of r.findings) {
+    const card = el('div', 'finding');
+    const head = el('div', 'finding-head');
+    head.append(el('span', 'badge ' + f.severity, f.severity.toLowerCase()));
+    if (f.file) head.append(el('span', 'loc', f.file + (f.line ? ':' + f.line : '')));
+    head.append(el('span', 'where', PLACEMENT[f.placement][r.posted ? 'posted' : 'preview']));
+    card.append(head, el('div', null, f.message));
+    if (f.suggestion) {
+      const sug = el('div', 'review');
+      sug.innerHTML = '<strong>Suggestion:</strong>' + renderMarkdown(f.suggestion);
+      card.append(sug);
+    }
+    box.append(card);
+  }
+
+  const sk = $('skipped');
+  sk.replaceChildren();
+  if (r.skippedFiles.length) {
+    sk.append(el('h3', 'sub', `Not reviewed (${r.skippedFiles.length})`));
+    const ul = el('ul', 'plain');
+    for (const f of r.skippedFiles) {
+      const li = el('li');
+      li.append(el('code', null, f.filename), document.createTextNode(' — ' + f.reason));
+      ul.append(li);
+    }
+    sk.append(ul);
+  }
+  $('reviewPanel').classList.remove('hidden');
+}
+
+async function loadJobs() {
+  const box = $('jobs');
+  try {
+    const data = await call('GET', '/reviews/recent', '');
+    if (!data.running.length && !data.finished.length) {
+      box.className = 'empty';
+      box.textContent = 'None yet. Point a GitHub webhook at /webhook/github to review pull requests automatically.';
+      return;
+    }
+    box.className = '';
+    const table = el('table');
+    const head = el('tr');
+    ['Pull request', 'Status', 'Details', 'Finished'].forEach(h => head.append(el('th', null, h)));
+    table.append(head);
+    for (const pr of data.running) {
+      const tr = el('tr');
+      tr.append(el('td', 'loc', pr), el('td', null, 'running…'), el('td'), el('td'));
+      table.append(tr);
+    }
+    for (const j of data.finished) {
+      const tr = el('tr');
+      tr.append(el('td', 'loc', j.pullRequest), el('td', 'st-' + j.status, j.status),
+        el('td', null, j.detail), el('td', null,
+          new Date(j.finishedAt).toLocaleTimeString() + ` (${(j.durationMillis / 1000).toFixed(1)} s)`));
+      table.append(tr);
+    }
+    box.replaceChildren(table);
+  } catch (e) {
+    box.className = 'empty';
+    box.textContent = 'Could not load: ' + e.message;
+  }
+}
+$('jobsBtn').addEventListener('click', loadJobs);
+loadJobs();
+
+function renderFiles(files) {
+  const box = $('files');
+  box.replaceChildren();
+  $('filesMeta').textContent = `${files.length} file${files.length === 1 ? '' : 's'}`;
+  for (const f of files) {
+    const d = document.createElement('details');
+    const s = document.createElement('summary');
+    s.textContent = f.filename;
+    d.append(s);
+    if (!f.patch) {
+      const p = document.createElement('div');
+      p.className = 'empty';
+      p.textContent = 'No diff available (binary or very large file).';
+      d.append(p);
+    } else {
+      const pre = document.createElement('div');
+      pre.className = 'diff';
+      for (const line of f.patch.split('\n')) {
+        const span = document.createElement('span');
+        span.textContent = line || ' ';
+        if (line.startsWith('@@')) span.className = 'hunk';
+        else if (line.startsWith('+')) span.className = 'add';
+        else if (line.startsWith('-')) span.className = 'del';
+        pre.append(span);
+      }
+      d.append(pre);
+    }
+    box.append(d);
+  }
+  if (files.length === 1) box.firstChild.open = true;
+  $('filesPanel').classList.remove('hidden');
+}
+
+// Minimal Markdown renderer. Everything is HTML-escaped first, so model output
+// (which may quote repository content) can never inject markup or scripts.
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function inline(s) {
+  return escapeHtml(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+}
+function renderMarkdown(md) {
+  const out = [];
+  let list = null, para = [], code = null;
+  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+
+  for (const line of (md || '').split('\n')) {
+    if (code !== null) {
+      if (line.trim().startsWith('```')) { out.push('<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>'); code = null; }
+      else code.push(line);
+      continue;
+    }
+    if (line.trim().startsWith('```')) { flushPara(); closeList(); code = []; continue; }
+
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const ul = line.match(/^\s*[-*]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (h) { flushPara(); closeList(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); }
+    else if (ul || ol) {
+      flushPara();
+      const type = ul ? 'ul' : 'ol';
+      if (list !== type) { closeList(); out.push(`<${type}>`); list = type; }
+      out.push('<li>' + inline((ul || ol)[1]) + '</li>');
+    }
+    else if (!line.trim()) { flushPara(); closeList(); }
+    else { closeList(); para.push(line); }
+  }
+  if (code !== null) out.push('<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>');
+  flushPara(); closeList();
+  return out.join('\n');
+}
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
-package com.siraj.pr_review_agent.github;
+package com.siraj.pr_review_agent.web;
 
+import com.siraj.pr_review_agent.github.BadRequestException;
+import com.siraj.pr_review_agent.review.ModelFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -7,17 +9,24 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
-/** Turns GitHub API failures into a readable 502 response instead of a bare 500. */
+/** Turns failures into readable JSON errors (RFC 9457 problem details) for the UI. */
 @RestControllerAdvice
-public class GitHubErrorHandler {
+public class ApiErrorHandler {
 
     @ExceptionHandler(RestClientResponseException.class)
     public ProblemDetail handleGitHubError(RestClientResponseException e) {
+        int status = e.getStatusCode().value();
+        String hint = switch (status) {
+            case 401 -> " (check GITHUB_TOKEN)";
+            case 403 -> " (token lacks permission, or rate limit reached)";
+            case 404 -> " (repository or pull request not found, or the token can't see it)";
+            case 422 -> " (GitHub rejected the request)";
+            default -> "";
+        };
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.BAD_GATEWAY,
-                "GitHub API returned " + e.getStatusCode().value() + ": " + e.getStatusText());
+                HttpStatus.BAD_GATEWAY, "GitHub API returned " + status + ": " + e.getStatusText() + hint);
         problem.setTitle("GitHub request failed");
-        problem.setProperty("githubStatus", e.getStatusCode().value());
+        problem.setProperty("githubStatus", status);
         return problem;
     }
 
@@ -26,6 +35,13 @@ public class GitHubErrorHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.GATEWAY_TIMEOUT, "GitHub did not respond in time or could not be reached");
         problem.setTitle("GitHub request failed");
+        return problem;
+    }
+
+    @ExceptionHandler(ModelFailureException.class)
+    public ProblemDetail handleModelFailure(ModelFailureException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
+        problem.setTitle("AI model request failed");
         return problem;
     }
 

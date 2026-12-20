@@ -8,12 +8,16 @@ spring:
       genai:
         api-key: ${GEMINI_API_KEY:}
         chat:
-          model: gemini-flash-lite-latest
+          # Pin a specific model version here for consistent review quality.
+          model: ${GEMINI_MODEL:gemini-flash-lite-latest}
 
 github:
+  # Personal access token: needs read access to code and pull requests, and write access
+  # to pull requests to post reviews.
   token: ${GITHUB_TOKEN:}
+  # The secret set on the GitHub webhook. When empty, deliveries are not signature-checked.
+  webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
 
-app:
-  # Required for requests from other machines (sent as the X-API-Key header).
-  # When empty, only requests from this machine are accepted.
-  api-key: ${APP_API_KEY:}
+review:
+  # How many webhook-triggered reviews may run at the same time.
+  max-concurrent: ${REVIEW_MAX_CONCURRENT:2}
