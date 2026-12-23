@@ -29,7 +29,7 @@ class GitHubClientTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new GitHubClient(builder, "test-token");
+        client = new GitHubClient(builder, GitHubAuth.personalToken("test-token"));
     }
 
     @Test
@@ -118,6 +118,25 @@ class GitHubClientTest {
                 () -> client.getFileContent("octo", "demo", "src/../../secrets", SHA));
         assertThrows(BadRequestException.class,
                 () -> client.getFileContent("octo", "demo", "src//Main.java", SHA));
+    }
+
+    @Test
+    void usesTheTokenForTheRepositoryBeingCalled() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer appServer = MockRestServiceServer.bindTo(builder).build();
+        GitHubAuth perRepo = new GitHubAuth() {
+            @Override public String tokenFor(String owner, String repo) { return "token-for-" + repo; }
+            @Override public String mode() { return "test"; }
+        };
+        GitHubClient appClient = new GitHubClient(builder, perRepo);
+
+        appServer.expect(requestTo("https://api.github.com/repos/octo/one/issues/3/comments"))
+                .andExpect(header("Authorization", "Bearer token-for-one"))
+                .andExpect(jsonPath("$.body").value("hello"))
+                .andRespond(withSuccess());
+
+        appClient.postIssueComment("octo", "one", 3, "hello");
+        appServer.verify();
     }
 
     @Test

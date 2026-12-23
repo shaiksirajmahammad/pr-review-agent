@@ -33,3 +33,9 @@ build/
 .vscode/
 .env
 application-local.yml
+
+### Secrets ###
+*.pem
+
+### Local database ###
+data/
