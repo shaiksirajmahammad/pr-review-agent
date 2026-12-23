@@ -3,6 +3,7 @@ package com.siraj.pr_review_agent.webhook;
 import java.util.Set;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.siraj.pr_review_agent.github.GitHubAuth;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +30,17 @@ public class WebhookController {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PullRequestEvent(String action,
                             @JsonProperty("pull_request") PullRequestPayload pullRequest,
-                            RepositoryPayload repository) {
+                            RepositoryPayload repository,
+                            InstallationPayload installation) {
+    }
+
+    /** Sent when the GitHub App is installed, uninstalled, suspended, ... */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record InstallationEvent(String action, InstallationPayload installation) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record InstallationPayload(Long id, OwnerPayload account) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -46,11 +57,16 @@ public class WebhookController {
 
     private final WebhookSignatureVerifier verifier;
     private final ReviewJobRunner jobRunner;
+    private final ReviewPolicy policy;
+    private final GitHubAuth auth;
     private final JsonMapper jsonMapper;
 
-    public WebhookController(WebhookSignatureVerifier verifier, ReviewJobRunner jobRunner, JsonMapper jsonMapper) {
+    public WebhookController(WebhookSignatureVerifier verifier, ReviewJobRunner jobRunner,
+                             ReviewPolicy policy, GitHubAuth auth, JsonMapper jsonMapper) {
         this.verifier = verifier;
         this.jobRunner = jobRunner;
+        this.policy = policy;
+        this.auth = auth;
         this.jsonMapper = jsonMapper;
     }
 
@@ -68,6 +84,9 @@ public class WebhookController {
         }
         if ("ping".equals(event)) {
             return ResponseEntity.ok("pong");
+        }
+        if ("installation".equals(event)) {
+            return handleInstallation(payload);
         }
         if (!"pull_request".equals(event)) {
             return ResponseEntity.ok("ignored: event " + event);
@@ -92,9 +111,33 @@ public class WebhookController {
         String owner = e.repository().owner().login();
         String repo = e.repository().name();
         int pr = e.pullRequest().number();
+        if (!policy.isAllowed(owner)) {
+            log.info("Webhook: ignoring {}/{}#{}: account {} is not in review.allowed-accounts", owner, repo, pr, owner);
+            return ResponseEntity.ok("ignored: account not allowed");
+        }
+        if (e.installation() != null && e.installation().id() != null) {
+            auth.rememberInstallation(owner, repo, e.installation().id());
+        }
         boolean started = jobRunner.submit(owner, repo, pr);
         log.info("Webhook: {} on {}/{}#{} -> review {}", e.action(), owner, repo, pr,
                 started ? "queued" : "will re-run after the current one");
         return ResponseEntity.accepted().body(started ? "review queued" : "review already running; will re-run");
+    }
+
+    private ResponseEntity<String> handleInstallation(byte[] payload) {
+        InstallationEvent e;
+        try {
+            e = jsonMapper.readValue(payload, InstallationEvent.class);
+        } catch (JacksonException ex) {
+            return ResponseEntity.badRequest().body("payload is not an installation event");
+        }
+        String account = e.installation() == null || e.installation().account() == null
+                ? "?" : e.installation().account().login();
+        log.info("GitHub App {} by {}", e.action(), account);
+        if (("deleted".equals(e.action()) || "suspend".equals(e.action()))
+                && e.installation() != null && e.installation().id() != null) {
+            auth.forgetInstallation(e.installation().id());
+        }
+        return ResponseEntity.ok("installation " + e.action());
     }
 }

@@ -101,13 +101,34 @@
   .st-posted { color: var(--ok-text); font-weight: 600; }
   .st-failed { color: var(--error-text); font-weight: 600; }
   .st-skipped { color: var(--muted); font-weight: 600; }
+  .st-limit { color: var(--error-text); font-weight: 600; }
   ul.plain { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+  .st-preview { color: var(--muted); font-weight: 600; }
+  .st-not { color: var(--muted); font-weight: 600; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .user { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .user img { width: 28px; height: 28px; border-radius: 50%; }
+  .role { font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  a.button { display: inline-block; padding: 8px 14px; border-radius: 6px; background: var(--accent); color: var(--accent-text); text-decoration: none; font-weight: 600; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: rgba(127,127,127,.08); }
 </style>
 </head>
 <body>
 <main>
-  <h1>PR Review Agent</h1>
+  <div class="topbar">
+    <h1>PR Review Agent</h1>
+    <div class="user" id="user"></div>
+  </div>
   <p class="subtitle">Look at a pull request's changes and run an AI code review on it.</p>
+
+  <section class="panel hidden" id="signInPanel">
+    <h2>Sign in</h2>
+    <p id="signInText">Sign in with your GitHub account to use the dashboard.</p>
+    <div class="actions" id="signInActions"></div>
+  </section>
+
+  <div id="app" class="hidden">
 
   <form class="panel" id="form" autocomplete="off">
     <label for="url">Pull request URL</label>
@@ -123,7 +144,7 @@
     <div class="actions">
       <button type="button" id="filesBtn">Show changed files</button>
       <button type="submit" class="primary" id="reviewBtn">Run AI review</button>
-      <label class="check"><input type="checkbox" id="post"> Post the review on GitHub</label>
+      <label class="check" id="postLabel"><input type="checkbox" id="post"> Post the review on GitHub</label>
     </div>
   </form>
 
@@ -137,16 +158,18 @@
     <div id="skipped"></div>
   </section>
 
-  <section class="panel" id="jobsPanel">
-    <h2>Automatic reviews <span class="meta">started by the GitHub webhook</span></h2>
-    <div id="jobs" class="empty">Loading…</div>
-    <div class="actions"><button type="button" id="jobsBtn">Refresh</button></div>
-  </section>
-
   <section class="panel hidden" id="filesPanel">
     <h2>Changed files <span class="meta" id="filesMeta"></span></h2>
     <div id="files"></div>
   </section>
+
+  <section class="panel" id="historyPanel">
+    <h2>Review history <span class="meta">every manual and automatic review; click a row to open it</span></h2>
+    <div id="jobs"></div>
+    <div id="history" class="empty">Loading…</div>
+    <div class="actions"><button type="button" id="historyBtn">Refresh</button></div>
+  </section>
+  </div>
 </main>
 
 <script>
@@ -180,10 +203,14 @@ function showStatus(kind, text) {
 }
 
 async function call(method, path, query) {
-  const res = await fetch(path + '?' + query, { method });
+  const res = await fetch(query ? path + '?' + query : path, { method });
   const body = await res.text();
   let data = null;
   try { data = JSON.parse(body); } catch { /* not JSON */ }
+  if (res.status === 401) {
+    loadMe();
+    throw new Error('Your sign-in has expired or is missing. Please sign in again.');
+  }
   if (!res.ok) {
     const reason = data && (data.detail || data.message || data.error);
     throw new Error(reason ? `${reason} (HTTP ${res.status})`
@@ -216,6 +243,7 @@ $('form').addEventListener('submit', e => {
     query.set('post', post);
     const result = await call('POST', '/review-agent', query);
     renderOutcome(result);
+    loadHistory();
     if (!result.reviewed) showStatus('ok', 'Nothing was reviewed: ' + result.summary);
     else showStatus('ok', result.posted ? 'Review generated and posted on GitHub.' : 'Review generated (preview only).');
   });
@@ -235,7 +263,8 @@ const PLACEMENT = {
 };
 
 function renderOutcome(r) {
-  $('reviewMeta').textContent = `commit ${r.commitSha.slice(0, 7)} · `
+  $('reviewMeta').textContent = (r.title ? r.title + ' · ' : '')
+    + (r.commitSha ? `commit ${r.commitSha.slice(0, 7)} · ` : '')
     + (r.posted ? 'posted on GitHub' : r.reviewed ? 'preview only, not posted' : 'not reviewed');
 
   const s = r.stats, chips = $('reviewStats');
@@ -284,40 +313,136 @@ function renderOutcome(r) {
   $('reviewPanel').classList.remove('hidden');
 }
 
+// ---- Who is signed in -------------------------------------------------------
+let me = null;
+
+async function loadMe() {
+  try {
+    me = await (await fetch('/api/me')).json();
+  } catch {
+    me = null;
+    showStatus('error', 'Could not reach the server. Is the app running?');
+    return;
+  }
+  const user = $('user');
+  user.replaceChildren();
+  const params = new URLSearchParams(location.search);
+
+  if (!me.authenticated) {
+    $('app').classList.add('hidden');
+    $('signInPanel').classList.remove('hidden');
+    const actions = $('signInActions');
+    actions.replaceChildren();
+    if (me.loginUrl) {
+      const a = el('a', 'button', 'Sign in with GitHub');
+      a.href = me.loginUrl;
+      actions.append(a);
+      $('signInText').textContent = params.get('login') === 'denied'
+        ? `GitHub user "${params.get('user') || ''}" is not allowed to use this dashboard. Ask the admin to add you.`
+        : params.get('login') === 'failed' ? 'Signing in with GitHub failed. Please try again.'
+        : 'Sign in with your GitHub account to use the dashboard.';
+    } else {
+      $('signInText').textContent = 'This app runs in local mode: the dashboard only works on the computer it runs on. '
+        + 'To use it from elsewhere, the admin must set up "Sign in with GitHub".';
+    }
+    return;
+  }
+
+  $('signInPanel').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  if (me.avatarUrl) { const img = el('img'); img.src = me.avatarUrl; img.alt = ''; user.append(img); }
+  user.append(el('span', null, me.mode === 'local' ? 'Local mode (this computer)' : (me.name || me.login)));
+  const admin = me.roles.includes('ADMIN');
+  user.append(el('span', 'role', admin ? 'admin' : 'viewer'));
+  if (me.mode === 'github') {
+    const out = el('button', null, 'Sign out');
+    out.type = 'button';
+    out.addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/'; });
+    user.append(out);
+  }
+  $('post').disabled = !admin;
+  if (!admin) { $('post').checked = false; $('postLabel').title = 'Only admins can post reviews on GitHub'; }
+  if (params.has('login')) history.replaceState(null, '', '/');
+  loadHistory();
+}
+
+// ---- History ----------------------------------------------------------------
+async function openSaved(id) {
+  try {
+    const d = await call('GET', '/reviews/' + id, '');
+    const i = d.info;
+    renderOutcome({
+      title: `${i.owner}/${i.repo}#${i.pr} (${i.trigger.toLowerCase()} by ${i.requestedBy}, ${new Date(i.createdAt).toLocaleString()})`,
+      commitSha: i.commitSha,
+      reviewed: i.status === 'posted' || i.status === 'preview',
+      posted: i.status === 'posted',
+      summary: d.summary || '',
+      findings: d.findings,
+      skippedFiles: d.skippedFiles,
+      stats: { filesReviewed: d.filesReviewed, filesSkipped: d.filesSkipped, modelCalls: d.modelCalls,
+               totalTokens: i.totalTokens, durationMillis: i.durationMillis },
+    });
+    showStatus('ok', `Opened saved review #${id} (status: ${i.status}).`);
+    $('reviewPanel').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { showStatus('error', e.message); }
+}
+
 async function loadJobs() {
   const box = $('jobs');
   try {
     const data = await call('GET', '/reviews/recent', '');
-    if (!data.running.length && !data.finished.length) {
+    const u = data.usage;
+    const info = el('div', 'stats');
+    info.append(el('span', 'chip', 'GitHub: ' + data.gitHubAuth));
+    info.append(el('span', 'chip', u.dailyLimit > 0 ? `Limit: ${u.dailyLimit} reviews per account per day` : 'No daily limit'));
+    info.append(el('span', 'chip', u.allowedAccounts.length ? 'Allowed: ' + u.allowedAccounts.join(', ') : 'Open to every account that installs'));
+    for (const [account, n] of Object.entries(u.reviewsToday)) {
+      info.append(el('span', 'chip', `${account}: ${n}${u.dailyLimit > 0 ? '/' + u.dailyLimit : ''} today`));
+    }
+    for (const pr of data.running) info.append(el('span', 'chip', 'Reviewing now: ' + pr));
+    box.replaceChildren(info);
+  } catch (e) {
+    box.replaceChildren(el('p', 'empty', 'Could not load the status: ' + e.message));
+  }
+}
+
+async function loadHistory() {
+  loadJobs();
+  const box = $('history');
+  try {
+    const rows = await call('GET', '/reviews/history', 'limit=50');
+    if (!rows.length) {
       box.className = 'empty';
-      box.textContent = 'None yet. Point a GitHub webhook at /webhook/github to review pull requests automatically.';
+      box.textContent = 'No reviews yet. Run one above, or point a GitHub webhook (or your GitHub App) at /webhook/github.';
       return;
     }
     box.className = '';
     const table = el('table');
     const head = el('tr');
-    ['Pull request', 'Status', 'Details', 'Finished'].forEach(h => head.append(el('th', null, h)));
+    ['When', 'Pull request', 'Started by', 'Status', 'Findings', 'Time'].forEach(h => head.append(el('th', null, h)));
     table.append(head);
-    for (const pr of data.running) {
-      const tr = el('tr');
-      tr.append(el('td', 'loc', pr), el('td', null, 'running…'), el('td'), el('td'));
-      table.append(tr);
-    }
-    for (const j of data.finished) {
-      const tr = el('tr');
-      tr.append(el('td', 'loc', j.pullRequest), el('td', 'st-' + j.status, j.status),
-        el('td', null, j.detail), el('td', null,
-          new Date(j.finishedAt).toLocaleTimeString() + ` (${(j.durationMillis / 1000).toFixed(1)} s)`));
+    for (const r of rows) {
+      const tr = el('tr', 'clickable');
+      tr.title = 'Open this review';
+      tr.addEventListener('click', () => openSaved(r.id));
+      const findings = r.status === 'posted' || r.status === 'preview'
+        ? `${r.findings} (${r.critical} critical, ${r.major} major, ${r.minor} minor)` : '';
+      tr.append(el('td', null, new Date(r.createdAt).toLocaleString()),
+        el('td', 'loc', `${r.owner}/${r.repo}#${r.pr}`),
+        el('td', null, r.trigger === 'WEBHOOK' ? 'webhook' : r.requestedBy),
+        el('td', 'st-' + r.status.split(' ')[0], r.status),
+        el('td', null, findings),
+        el('td', null, (r.durationMillis / 1000).toFixed(1) + ' s'));
       table.append(tr);
     }
     box.replaceChildren(table);
   } catch (e) {
     box.className = 'empty';
-    box.textContent = 'Could not load: ' + e.message;
+    box.textContent = 'Could not load the history: ' + e.message;
   }
 }
-$('jobsBtn').addEventListener('click', loadJobs);
-loadJobs();
+$('historyBtn').addEventListener('click', loadHistory);
+loadMe();
 
 function renderFiles(files) {
   const box = $('files');

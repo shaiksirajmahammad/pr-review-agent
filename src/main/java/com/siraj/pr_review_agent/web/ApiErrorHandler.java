@@ -17,7 +17,7 @@ public class ApiErrorHandler {
     public ProblemDetail handleGitHubError(RestClientResponseException e) {
         int status = e.getStatusCode().value();
         String hint = switch (status) {
-            case 401 -> " (check GITHUB_TOKEN)";
+            case 401 -> " (check GITHUB_TOKEN, or the GitHub App ID and private key)";
             case 403 -> " (token lacks permission, or rate limit reached)";
             case 404 -> " (repository or pull request not found, or the token can't see it)";
             case 422 -> " (GitHub rejected the request)";
@@ -43,6 +43,16 @@ public class ApiErrorHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
         problem.setTitle("AI model request failed");
         return problem;
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ProblemDetail handleForbidden(ForbiddenException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
+    }
+
+    @ExceptionHandler(NotFoundException.class)
+    public ProblemDetail handleNotFound(NotFoundException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
     }
 
     @ExceptionHandler(BadRequestException.class)

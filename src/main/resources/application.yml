@@ -1,6 +1,16 @@
 spring:
   application:
     name: pr-review-agent
+  # Review history. Default: an H2 database file in ./data. For production use PostgreSQL,
+  # e.g. JDBC_DATABASE_URL=jdbc:postgresql://host:5432/reviews
+  datasource:
+    url: ${JDBC_DATABASE_URL:jdbc:h2:file:./data/pr-review-agent}
+    username: ${DATABASE_USER:sa}
+    password: ${DATABASE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update        # creates/updates the tables on startup
+    open-in-view: false
   ai:
     model:
       chat: google-genai
@@ -12,12 +22,45 @@ spring:
           model: ${GEMINI_MODEL:gemini-flash-lite-latest}
 
 github:
-  # Personal access token: needs read access to code and pull requests, and write access
-  # to pull requests to post reviews.
+  # --- Option 1: GitHub App (for letting others install it). Used when app-id is set. ---
+  app-id: ${GITHUB_APP_ID:}
+  # Path to the app's private key (.pem) ...
+  private-key-path: ${GITHUB_APP_PRIVATE_KEY_PATH:}
+  # ... or the key itself (PEM text; "\n" sequences allowed).
+  private-key: ${GITHUB_APP_PRIVATE_KEY:}
+
+  # --- Option 2: personal access token (for running it yourself). ---
+  # Needs read access to code and pull requests, and write access to pull requests.
   token: ${GITHUB_TOKEN:}
-  # The secret set on the GitHub webhook. When empty, deliveries are not signature-checked.
+
+  # The webhook secret (set on the GitHub App or repository webhook).
+  # When empty, deliveries are not signature-checked.
   webhook-secret: ${GITHUB_WEBHOOK_SECRET:}
 
 review:
   # How many webhook-triggered reviews may run at the same time.
   max-concurrent: ${REVIEW_MAX_CONCURRENT:2}
+  # Automatic reviews per account (user or organisation) per day, UTC. 0 = unlimited.
+  daily-limit: ${REVIEW_DAILY_LIMIT:50}
+  # Comma-separated accounts allowed to get automatic reviews. Empty = everyone who installs.
+  allowed-accounts: ${REVIEW_ALLOWED_ACCOUNTS:}
+
+security:
+  # "Sign in with GitHub" for the dashboard. Create an OAuth app (or use your GitHub App's
+  # client ID/secret) with callback URL https://<host>/login/oauth2/code/github.
+  # When empty, the dashboard runs in local mode: only this machine, as admin.
+  github-oauth:
+    client-id: ${GITHUB_OAUTH_CLIENT_ID:}
+    client-secret: ${GITHUB_OAUTH_CLIENT_SECRET:}
+  # Key for signing the app's JWTs: at least 32 characters. When empty, a random key is used
+  # and everyone is signed out on restart.
+  jwt-secret: ${APP_JWT_SECRET:}
+  # Comma-separated GitHub usernames. Admins can post reviews; viewers can preview and browse
+  # history. Use * in viewers to let any GitHub user view.
+  admins: ${APP_ADMINS:}
+  viewers: ${APP_VIEWERS:}
+
+server:
+  # Trust X-Forwarded-* headers from a reverse proxy (Render, Railway, nginx), so redirect URLs
+  # and the Secure cookie flag use https.
+  forward-headers-strategy: framework

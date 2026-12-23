@@ -1,16 +1,14 @@
 package com.siraj.pr_review_agent.github;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -21,34 +19,29 @@ public class GitHubClient {
     private static final int PAGE_SIZE = 100;
     // GitHub's PR files endpoint returns at most 3000 files.
     private static final int MAX_PAGES = 30;
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
 
     private final RestClient client;
+    private final GitHubAuth auth;
 
     @Autowired
-    public GitHubClient(@Value("${github.token:}") String token) {
-        this(RestClient.builder().requestFactory(timeoutRequestFactory()), token);
+    public GitHubClient(GitHubAuth auth) {
+        this(GitHubHttp.builderWithTimeouts(), auth);
     }
 
     /** Lets tests bind a mock server to the builder. */
-    GitHubClient(RestClient.Builder builder, String token) {
-        builder.baseUrl("https://api.github.com")
-                .defaultHeader("Accept", "application/vnd.github+json")
-                .defaultHeader("X-GitHub-Api-Version", "2022-11-28");
-        if (token != null && !token.isBlank()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.client = builder.build();
+    GitHubClient(RestClient.Builder builder, GitHubAuth auth) {
+        this.client = GitHubHttp.configure(builder).build();
+        this.auth = auth;
     }
 
-    private static JdkClientHttpRequestFactory timeoutRequestFactory() {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .build();
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(READ_TIMEOUT);
-        return factory;
+    /** Adds the token for this repository (personal token or GitHub App installation token). */
+    private Consumer<HttpHeaders> authFor(String owner, String repo) {
+        String token = auth.tokenFor(owner, repo);
+        return headers -> {
+            if (token != null) {
+                headers.setBearerAuth(token);
+            }
+        };
     }
 
     // ---- Pull request -------------------------------------------------------------------
@@ -59,6 +52,7 @@ public class GitHubClient {
     public PullRequest getPullRequest(String owner, String repo, int pr) {
         PullRequestJson json = client.get()
                 .uri("/repos/{owner}/{repo}/pulls/{pr}", owner, repo, pr)
+                .headers(authFor(owner, repo))
                 .retrieve()
                 .body(PullRequestJson.class);
 
@@ -75,7 +69,8 @@ public class GitHubClient {
             ChangedFile[] files = client.get()
                     .uri("/repos/{owner}/{repo}/pulls/{prNumber}/files?per_page={size}&page={page}",
                             owner, repo, prNumber, PAGE_SIZE, page)
-                    .retrieve()
+                    .headers(authFor(owner, repo))
+                .retrieve()
                     .body(ChangedFile[].class);
 
             if (files == null) {
@@ -111,6 +106,7 @@ public class GitHubClient {
                         .queryParam("ref", commitSha)
                         .build())
                 .accept(MediaType.parseMediaType("application/vnd.github.raw+json"))
+                .headers(authFor(owner, repo))
                 .retrieve()
                 .body(String.class);
     }
@@ -130,6 +126,7 @@ public class GitHubClient {
                         .path("/search/code")
                         .queryParam("q", "{query}")
                         .build(query))
+                .headers(authFor(owner, repo))
                 .retrieve()
                 .body(SearchResult.class);
 
@@ -153,7 +150,8 @@ public class GitHubClient {
             ExistingComment[] comments = client.get()
                     .uri("/repos/{owner}/{repo}/pulls/{pr}/comments?per_page={size}&page={page}",
                             owner, repo, pr, PAGE_SIZE, page)
-                    .retrieve()
+                    .headers(authFor(owner, repo))
+                .retrieve()
                     .body(ExistingComment[].class);
 
             if (comments == null) {
@@ -199,6 +197,18 @@ public class GitHubClient {
                 .uri("/repos/{owner}/{repo}/pulls/{pr}/reviews", owner, repo, pr)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
+                .headers(authFor(owner, repo))
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    /** A plain comment on the pull request's conversation (not tied to code). */
+    public void postIssueComment(String owner, String repo, int pr, String body) {
+        client.post()
+                .uri("/repos/{owner}/{repo}/issues/{pr}/comments", owner, repo, pr)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("body", body))
+                .headers(authFor(owner, repo))
                 .retrieve()
                 .toBodilessEntity();
     }
