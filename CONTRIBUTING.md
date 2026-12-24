@@ -5,3 +5,4 @@
 3. Commit using Conventional Commits (feat:, fix:, docs:, test:)
 4. Push your branch and open a pull request into main
 5. Get a review, then squash and merge
+6. Run mvn test and make sure all tests pass
