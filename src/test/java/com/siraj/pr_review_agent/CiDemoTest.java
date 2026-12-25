@@ -7,6 +7,6 @@ class CiDemoTest {
 
     @Test
     void additionWorks() {
-        assertEquals(3, 1 + 1); // wrong on purpose: 1 + 1 is 2
+        assertEquals(2, 1 + 1); // wrong on purpose: 1 + 1 is 2
     }
 }
