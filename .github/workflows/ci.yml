@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+env:
+  IMAGE: ghcr.io/shaiksirajmahammad/pr-review-agent
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -38,9 +41,22 @@ jobs:
   docker-build:
     needs: build-and-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Download the code
         uses: actions/checkout@v7
 
       - name: Build Docker image
-        run: docker build -t pr-review-agent:ci .
+        run: docker build -t $IMAGE:${{ github.sha }} -t $IMAGE:latest .
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Push image
+        if: github.event_name == 'push'
+        run: |
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest
