@@ -1,0 +1,41 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag (commit ID) to deploy'
+        required: true
+
+env:
+  IMAGE: ghcr.io/shaiksirajmahammad/pr-review-agent
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Pull the old image
+        run: docker pull $IMAGE:$TAG
+
+      - name: Start the app
+        run: |
+          docker run -d --name app -p 8080:8080 \
+            -e GEMINI_API_KEY=dummy \
+            -e GITHUB_TOKEN=dummy \
+            -e APP_JWT_SECRET=dummy-secret-that-is-at-least-32-characters-long \
+            $IMAGE:$TAG
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do
+            if docker logs app 2>&1 | grep -q "Started PrReviewAgentApplication"; then
+              echo "✅ Rolled back to $TAG and app is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs app
+          exit 1
