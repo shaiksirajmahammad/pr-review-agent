@@ -34,3 +34,13 @@ jobs:
           name: app-jar
           path: target/*.jar
           retention-days: 7
+
+  docker-build:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the code
+        uses: actions/checkout@v7
+
+      - name: Build Docker image
+        run: docker build -t pr-review-agent:ci .
