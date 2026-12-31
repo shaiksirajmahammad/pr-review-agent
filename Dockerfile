@@ -5,7 +5,7 @@ WORKDIR /app
 # Download dependencies first so they are cached until pom.xml changes.
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
-RUN chmod +x mvnw && ./mvnw -q -B dependency:go-offline
+#RUN chmod +x mvnw && ./mvnw -q -B dependency:go-offline
 
 COPY src/ src/
 RUN ./mvnw -q -B -DskipTests package && cp target/*.jar app.jar
