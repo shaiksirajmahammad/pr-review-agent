@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.filter.ForwardedHeaderFilter;
 
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -24,7 +25,9 @@ class LocalModeSecurityTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(new ForwardedHeaderFilter())   // as in the running app (forward-headers-strategy)
+                .apply(springSecurity()).build();
     }
 
     @Test
@@ -35,6 +38,20 @@ class LocalModeSecurityTest {
                 .andExpect(jsonPath("$.login").value("local"))
                 .andExpect(jsonPath("$.roles[0]").value("ADMIN"));
         mvc.perform(get("/reviews/history")).andExpect(status().isOk());
+    }
+
+    @Test
+    void forwardingHeadersCannotFakeThisMachine() throws Exception {
+        for (String header : new String[] {"X-Forwarded-For", "Forwarded"}) {
+            String value = header.equals("Forwarded") ? "for=127.0.0.1" : "127.0.0.1";
+            // Another machine pretending to be this one
+            mvc.perform(get("/reviews/history").header(header, value)
+                            .with(r -> { r.setRemoteAddr("203.0.113.7"); return r; }))
+                    .andExpect(status().isUnauthorized());
+            // A proxy on this machine passing on someone else's request
+            mvc.perform(get("/reviews/history").header(header, value))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

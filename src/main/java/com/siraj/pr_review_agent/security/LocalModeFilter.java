@@ -7,6 +7,8 @@ import java.util.List;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -21,6 +23,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Used only when "Sign in with GitHub" is not configured: requests from this machine are
  * treated as the admin user "local", so running the app on your own computer needs no
  * login. Requests from anywhere else stay anonymous and are refused.
+ * <p>
+ * Forwarding headers are never trusted here: anyone can send {@code X-Forwarded-For: 127.0.0.1}.
+ * So the real connection is checked, and a request that came through a proxy is not local.
  */
 public class LocalModeFilter extends OncePerRequestFilter {
 
@@ -32,13 +37,28 @@ public class LocalModeFilter extends OncePerRequestFilter {
         Authentication current = SecurityContextHolder.getContext().getAuthentication();
         // By now Spring has usually set an "anonymous" placeholder; treat that as not signed in.
         boolean signedIn = current != null && !(current instanceof AnonymousAuthenticationToken);
-        if (!signedIn && isLoopback(request.getRemoteAddr())) {
+        if (!signedIn && isFromThisMachine(request)) {
             var auth = new UsernamePasswordAuthenticationToken(LOCAL_USER, null, List.of(
                     new SimpleGrantedAuthority("ROLE_" + UserRoles.ADMIN),
                     new SimpleGrantedAuthority("ROLE_" + UserRoles.VIEWER)));
             SecurityContextHolder.getContext().setAuthentication(auth);
         }
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Spring's ForwardedHeaderFilter wraps the request, replaces its address with the one from
+     * the headers and hides those headers, so look at the original request underneath.
+     */
+    private static boolean isFromThisMachine(HttpServletRequest request) {
+        ServletRequest original = request;
+        while (original instanceof ServletRequestWrapper wrapper) {
+            original = wrapper.getRequest();
+        }
+        return original instanceof HttpServletRequest http
+                && http.getHeader("Forwarded") == null
+                && http.getHeader("X-Forwarded-For") == null
+                && isLoopback(http.getRemoteAddr());
     }
 
     static boolean isLoopback(String address) {
