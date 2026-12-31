@@ -60,3 +60,33 @@ jobs:
         run: |
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
+
+  deploy:
+    needs: docker-build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Pull the image
+        run: docker pull $IMAGE:${{ github.sha }}
+
+      - name: Start the app
+        run: |
+          docker run -d --name app -p 8080:8080 \
+            -e GEMINI_API_KEY=dummy \
+            -e GITHUB_TOKEN=dummy \
+            -e APP_JWT_SECRET=dummy-secret-that-is-at-least-32-characters-long \
+            $IMAGE:${{ github.sha }}
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do
+            if docker logs app 2>&1 | grep -q "Started PrReviewAgentApplication"; then
+              echo "✅ App is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ App did not start"
+          docker logs app
+          exit 1
