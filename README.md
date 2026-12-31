@@ -84,7 +84,7 @@ Leave "Post the review on GitHub" unticked to preview without posting.
 | `GITHUB_APP_ID` | GitHub App ID — turns on App mode | none |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | Path to the App's `.pem` private key (or `GITHUB_APP_PRIVATE_KEY` with the PEM text) | none |
 | `GEMINI_MODEL` | Gemini model name (pin a version for consistent results) | `gemini-flash-lite-latest` |
-| `GITHUB_WEBHOOK_SECRET` | Secret for checking webhook signatures | none (not checked) |
+| `GITHUB_WEBHOOK_SECRET` | Secret for checking webhook signatures | none (token mode: not checked; App mode: webhooks refused) |
 | `REVIEW_DAILY_LIMIT` | Automatic reviews per account per day (UTC); `0` = unlimited | `50` |
 | `REVIEW_ALLOWED_ACCOUNTS` | Comma-separated users/orgs allowed automatic reviews; empty = all | empty |
 | `REVIEW_MAX_CONCURRENT` | Automatic reviews running at once | `2` |
@@ -146,8 +146,8 @@ reviews are posted by a bot account (`your-app[bot]`).
 
 All installations use **your Gemini key**, so keep `REVIEW_DAILY_LIMIT` (and optionally
 `REVIEW_ALLOWED_ACCOUNTS`) set. When an account hits its limit, the PR gets a one-time notice and reviews
-resume the next day (UTC). The dashboard is meant for you, the operator: it has no login, so don't
-expose it publicly without adding authentication.
+resume the next day (UTC). The dashboard is meant for you, the operator: turn on
+"Sign in with GitHub" (see [Dashboard security](#dashboard-security)) to use it on a public server.
 
 ## Automatic reviews for your own repos (repository webhook)
 
@@ -212,7 +212,7 @@ src/main/resources/static/index.html   the web UI
 ./mvnw test
 ```
 
-74 tests cover diff parsing and line labels, the GitHub client (against a mock server), GitHub App
+76 tests cover diff parsing and line labels, the GitHub client (against a mock server), GitHub App
 authentication (JWT signing, PKCS#1 keys, token caching and renewal), file filtering, finding validation,
 repository settings, the full review flow with a fake model, webhook signatures and event handling, the
 background job runner, the daily limits (including after a restart), the review history (real H2

@@ -42,7 +42,7 @@ class WebhookTest {
     @Test
     void signatureMatchesGitHubsDocumentedExample() {
         // Example from GitHub's "Validating webhook deliveries" documentation.
-        WebhookSignatureVerifier verifier = new WebhookSignatureVerifier(SECRET);
+        WebhookSignatureVerifier verifier = new WebhookSignatureVerifier(SECRET, "");
         byte[] body = "Hello, World!".getBytes(StandardCharsets.UTF_8);
 
         assertTrue(verifier.isValid(body,
@@ -52,8 +52,13 @@ class WebhookTest {
     }
 
     @Test
-    void withoutSecretEveryDeliveryIsAccepted() {
-        assertTrue(new WebhookSignatureVerifier("").isValid(new byte[0], null));
+    void withoutSecretTokenModeAcceptsEveryDelivery() {
+        assertTrue(new WebhookSignatureVerifier("", "").isValid(new byte[0], null));
+    }
+
+    @Test
+    void withoutSecretAppModeRefusesEveryDelivery() {
+        assertFalse(new WebhookSignatureVerifier("", "12345").isValid(new byte[0], null));
     }
 
     @Test
@@ -61,7 +66,7 @@ class WebhookTest {
         ReviewJobRunner runner = mock(ReviewJobRunner.class);
         when(runner.submit("octo", "demo", 7)).thenReturn(true);
         GitHubAuth auth = mock(GitHubAuth.class);
-        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET), runner,
+        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET, ""), runner,
                 new ReviewPolicy(0, ""), auth, new JsonMapper());
         byte[] body = event("opened", false).getBytes(StandardCharsets.UTF_8);
 
@@ -75,7 +80,7 @@ class WebhookTest {
     @Test
     void ignoresAccountsNotOnTheAllowList() throws Exception {
         ReviewJobRunner runner = mock(ReviewJobRunner.class);
-        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET), runner,
+        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET, ""), runner,
                 new ReviewPolicy(0, "someone-else"), mock(GitHubAuth.class), new JsonMapper());
         byte[] body = event("opened", false).getBytes(StandardCharsets.UTF_8);
 
@@ -88,7 +93,7 @@ class WebhookTest {
     @Test
     void uninstallingTheAppForgetsItsTokens() throws Exception {
         GitHubAuth auth = mock(GitHubAuth.class);
-        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET),
+        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET, ""),
                 mock(ReviewJobRunner.class), new ReviewPolicy(0, ""), auth, new JsonMapper());
         byte[] body = """
                 {"action":"deleted","installation":{"id":42,"account":{"login":"octo"}}}"""
@@ -103,7 +108,7 @@ class WebhookTest {
     @Test
     void rejectsBadSignatureAndIgnoresIrrelevantEvents() throws Exception {
         ReviewJobRunner runner = mock(ReviewJobRunner.class);
-        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET), runner,
+        WebhookController controller = new WebhookController(new WebhookSignatureVerifier(SECRET, ""), runner,
                 new ReviewPolicy(0, ""), mock(GitHubAuth.class), new JsonMapper());
 
         byte[] opened = event("opened", false).getBytes(StandardCharsets.UTF_8);

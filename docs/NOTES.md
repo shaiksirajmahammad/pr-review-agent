@@ -140,7 +140,8 @@ We review on actions `opened`, `synchronize` (new commits), `reopened`, `ready_f
 **Signature check (`WebhookSignatureVerifier`)**: recompute the HMAC over the **raw body bytes** (that's
 why the controller takes `byte[]`, not a parsed object — re-serialising would change the bytes) and
 compare with `MessageDigest.isEqual`, a **constant-time** comparison that doesn't leak how many
-characters matched through timing. Without a configured secret, deliveries are accepted (local testing).
+characters matched through timing. Without a configured secret, deliveries are accepted in token mode
+(local testing) and refused in GitHub App mode.
 
 ### 4.7 Background processing (`ReviewJobRunner`)
 GitHub waits only ~10 seconds for a webhook reply; a review takes longer. So the webhook returns
@@ -322,7 +323,7 @@ Why each choice:
 export GEMINI_API_KEY=...      # PowerShell: $env:GEMINI_API_KEY="..."
 export GITHUB_TOKEN=...
 ./mvnw spring-boot:run         # UI at http://localhost:8080
-./mvnw test                    # 74 tests
+./mvnw test                    # 76 tests
 ```
 
 **Manual test checklist**
@@ -366,7 +367,7 @@ curl -X POST localhost:8080/webhook/github -H "X-GitHub-Event: pull_request" \
 | Limits counted in memory, seeded from the DB | Fast, race-free `synchronized` counter; survives restarts | Single instance only (two instances would each count) |
 | Sign in with GitHub, then our own JWT | No passwords to store; users already have GitHub; stateless API | JWT can't be revoked early (8 h lifetime) |
 | JWT in HttpOnly SameSite=Strict cookie | Safe from XSS theft and CSRF without CSRF tokens | Needs `Bearer` header support for scripts (added) |
-| Local mode when OAuth isn't configured | Zero-setup development, still refuses other machines | Behind a reverse proxy on the same host every request looks local — configure OAuth before deploying |
+| Local mode when OAuth isn't configured | Zero-setup development, still refuses other machines | Requests with forwarding headers are never treated as local, so a deployed dashboard needs OAuth |
 
 ---
 
