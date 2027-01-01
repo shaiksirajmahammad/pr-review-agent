@@ -77,27 +77,23 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: production
+    concurrency: production
+    env:
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+      SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
     steps:
-      - name: Pull the image
-        run: docker pull $IMAGE:${{ github.sha }}
+      - name: Download the code
+        uses: actions/checkout@v7
 
-      - name: Start the app
+      - name: Set up SSH
         run: |
-          docker run -d --name app -p 8080:8080 \
-            -e GEMINI_API_KEY=dummy \
-            -e GITHUB_TOKEN=dummy \
-            -e APP_JWT_SECRET=dummy-secret-that-is-at-least-32-characters-long \
-            $IMAGE:${{ github.sha }}
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
-      - name: Smoke test
+      - name: Deploy to EC2
         run: |
-          for i in $(seq 1 30); do
-            if docker logs app 2>&1 | grep -q "Started PrReviewAgentApplication"; then
-              echo "✅ App is up"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "❌ App did not start"
-          docker logs app
-          exit 1
+          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" \
+            "bash -s ${{ github.sha }}" < deploy/deploy.sh
