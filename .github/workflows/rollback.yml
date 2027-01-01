@@ -4,38 +4,38 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Image tag (commit ID) to deploy'
+        description: 'Image tag (full commit ID) to deploy'
         required: true
-
-env:
-  IMAGE: ghcr.io/shaiksirajmahammad/pr-review-agent
 
 jobs:
   rollback:
     runs-on: ubuntu-latest
     environment: production
+    concurrency: production
     env:
       TAG: ${{ inputs.tag }}
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+      SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
     steps:
-      - name: Pull the old image
-        run: docker pull $IMAGE:$TAG
-
-      - name: Start the app
+      - name: Check the tag looks like a commit ID
         run: |
-          docker run -d --name app -p 8080:8080 \
-            -e GEMINI_API_KEY=dummy \
-            -e GITHUB_TOKEN=dummy \
-            -e APP_JWT_SECRET=dummy-secret-that-is-at-least-32-characters-long \
-            $IMAGE:$TAG
+          if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "❌ '$TAG' is not a full 40-character commit ID"
+            exit 1
+          fi
 
-      - name: Smoke test
+      - name: Download the code
+        uses: actions/checkout@v7
+
+      - name: Set up SSH
         run: |
-          for i in $(seq 1 30); do
-            if docker logs app 2>&1 | grep -q "Started PrReviewAgentApplication"; then
-              echo "✅ Rolled back to $TAG and app is up"
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs app
-          exit 1
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Roll back on EC2
+        run: |
+          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" \
+            "bash -s $TAG" < deploy/deploy.sh
